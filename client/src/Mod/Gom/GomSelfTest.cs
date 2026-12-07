@@ -1,0 +1,64 @@
+using System;
+using System.Collections.Generic;
+using ModKit;
+
+namespace Mod.Gom
+{
+    public static class GomSelfTest
+    {
+        public static void Register()
+        {
+            ModSelfTest.ExtraPluginTests += check =>
+            {
+                // 1. Strict CharID lock (rejects 0 and mismatch, zero name fallback)
+                var eng = new GomTradeEngine(new GomBridge());
+                eng.Assign(new GomTradeAssignment { SessionId = "s0", PartnerCharId = 0, PartnerCharName = "OnlyName" });
+                check("Gom.StrictCharIdLock rejects PartnerCharId==0", !eng.IsActive);
+
+                eng.Assign(new GomTradeAssignment { SessionId = "s1", PartnerCharId = 888999, PartnerCharName = "Kho", TargetItemIds = new List<int> { 457 } });
+                check("Gom.StrictCharIdLock accepts exact & rejects mismatch",
+                    eng.IsActive && eng.ShouldAcceptIncomingTrade(888999) && !eng.ShouldAcceptIncomingTrade(888998) && !eng.ShouldAcceptIncomingTrade(0));
+
+                // 2. Inventory filter option 30 & multi-ID slots & rejected slot skip
+                Item Mk(short tid, int qty, int idx, bool locked)
+                {
+                    var it = new Item { template = new ItemTemplate(tid, 0, 0, "T" + tid, "", 0, 0, 0, 0, false), quantity = qty, indexUI = idx };
+                    if (locked) it.itemOption = new[] { new ItemOption { optionTemplate = new ItemOptionTemplate { id = GomInventory.OptNonTradable } } };
+                    return it;
+                }
+                var bag = new Item[] { Mk(457, 25, 0, false), Mk(457, 5, 1, true), Mk(14, 1, 2, false), Mk(999, 10, 3, false), null };
+                var targets = new List<int> { 457, 14, 15 };
+                GomInventory.CountMatched(bag, targets, out int q, out int sl);
+                var dst = new List<(int, sbyte)>();
+                GomInventory.FindMatchedBagSlots(bag, targets, new HashSet<int> { 0 }, 8, dst);
+                check("Gom.Inventory filters option30 + multi-ID + rejected slot",
+                    q == 26 && sl == 2 && GomInventory.CountFreeSlots(bag) == 1 && dst.Count == 1 && dst[0].Item2 == 2);
+
+                // 3. Multi-ID offer verification
+                bool okValid = GomTradeEngine.VerifyOfferMultiPure(targets, new[] { (457, 10), (14, 1) }, out int tot, out _) && tot == 11;
+                bool rejBad = !GomTradeEngine.VerifyOfferMultiPure(targets, new[] { (457, 10), (777, 1) }, out _, out _);
+                bool rejEmpty = !GomTradeEngine.VerifyOfferMultiPure(targets, Array.Empty<(int, int)>(), out _, out _);
+                check("Gom.VerifyOfferMulti enforces target whitelist", okValid && rejBad && rejEmpty);
+
+                // 4. Exact per-ID transfer delta
+                var before = new SortedDictionary<int, int> { [14] = 3, [457] = 100 };
+                var after = new SortedDictionary<int, int> { [14] = 1, [457] = 60 };
+                var diff = GomInventory.DiffTransferred(before, after, true, out int delta);
+                check("Gom.DiffTransferred computes exact per-ID deltas", delta == 42 && diff.Count == 2);
+
+                // 5. Stale action=7 before trade panel opens MUST NOT jump to VerifyingResult
+                var eng2 = new GomTradeEngine(new GomBridge());
+                eng2.Assign(new GomTradeAssignment { SessionId = "s2", PartnerCharId = 777001, TargetItemIds = new List<int> { 457 } });
+                eng2.OnTradeEvent(7, 0, 0);
+                check("Gom.TradeEngine ignores stale action=7 before panel opens", eng2.SubState == GomTradeSubState.NavMeetMap);
+
+                // 6. GomEngine.AssignTrade MUST cancel pending _doneStopAt timer (prevents window self-exit inside 700ms window)
+                var gomEng = new GomEngine(new GomBridge());
+                gomEng.HandlePostTradeAction("sleep");
+                bool armed = gomEng.HasPendingDoneStop;
+                gomEng.AssignTrade(new GomTradeAssignment { SessionId = "s3", PartnerCharId = 888001, TargetItemIds = new List<int> { 457 } });
+                check("Gom.Engine.AssignTrade resets pending _doneStopAt", armed && !gomEng.HasPendingDoneStop && gomEng.Trade.IsActive);
+            };
+        }
+    }
+}

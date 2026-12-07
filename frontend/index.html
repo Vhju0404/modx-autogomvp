@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">MX</div>
+        <div>
+          <div class="brand-title">MOD X · H TEAM</div>
+          <div class="brand-sub" id="appVersionSub">Auto Gom Vật Phẩm</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="accounts">📦 Tài Khoản Nhận & Chuyển</button>
+        <button class="nav-btn" data-tab="history">📊 Lịch Sử & Đối Soát</button>
+        <button class="nav-btn" data-tab="settings">⚙️ Cấu Hình & ID Vật Phẩm</button>
+        <button class="nav-btn" data-tab="proxies">🌐 Proxy & Nhật Ký Live</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btnBatchStart" class="btn btn-gold btn-block">▶ Bật Gom Cuốn Chiếu</button>
+        <button id="btnBatchStop" class="btn btn-warn btn-block hidden">⏸ Tắt Tự Động Mở Thêm</button>
+        <button id="btnStopAll" class="btn btn-danger btn-block">⏹ Dừng Toàn Bộ Tab</button>
+        <div class="row-gap">
+          <button id="btnArrange" class="btn btn-ghost btn-sm" style="flex:1">🪟 Xếp Cửa Sổ</button>
+          <button id="btnQuit" class="btn btn-ghost btn-sm">✕ Thoát</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="stats-bar">
+        <div class="stat-card">
+          <div class="stat-label">Acc Nhận (Kho)</div>
+          <div class="stat-val" id="statReceivers">0 / 0 khóa ID</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Acc Chuyển</div>
+          <div class="stat-val" id="statSenders">0 xong / 0 chờ</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Phiên GD Live</div>
+          <div class="stat-val accent-gold" id="statTrades">0 đang GD · 0 chờ</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tổng Vật Phẩm Đã Gom</div>
+          <div class="stat-val accent-green" id="statCollected">0 món (0 lượt)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Đang Chạy · RAM</div>
+          <div class="stat-val" id="statRam">0 tab · 0 MB</div>
+        </div>
+      </header>
+
+      <section class="quick-id-bar">
+        <div class="quick-id-row">
+          <label class="quick-label">🎯 ID Vật Phẩm Cần Gom:</label>
+          <input id="quickItemIds" type="text" class="input" placeholder="vd: 457, 14-20, 380, 933-934" />
+          <label class="chk"><input type="checkbox" id="quickScanBox" /> Quét & rút Rương</label>
+          <label class="chk"><input type="checkbox" id="quickAutoStore" /> Acc Nhận tự cất Rương</label>
+          <label class="chk"><input type="checkbox" id="quickStrictLock" /> 🔒 Khóa cứng CharID Nhận</label>
+          <button id="btnQuickSaveIds" class="btn btn-primary btn-sm">💾 Lưu Nhanh</button>
+        </div>
+        <div class="preset-row" id="presetRow"></div>
+      </section>
+
+      <section id="tradeStrip" class="trade-strip hidden"></section>
+
+      <!-- TAB 1: ACCOUNTS -->
+      <section id="tab-accounts" class="tab-panel active">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input id="searchAcc" class="input input-sm" placeholder="Tìm tk / nhân vật / CharID..." />
+            <select id="filterRole" class="select select-sm">
+              <option value="all">Tất cả vai</option>
+              <option value="receiver">🔒 Acc Nhận (Kho)</option>
+              <option value="sender">📤 Acc Chuyển</option>
+            </select>
+            <select id="filterServer" class="select select-sm">
+              <option value="all">Tất cả Server</option>
+            </select>
+            <select id="filterState" class="select select-sm">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="running">Đang chạy</option>
+              <option value="done">Đã gom xong</option>
+              <option value="warn">Cảnh báo / Lệch ID</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <button id="btnAddReceiver" class="btn btn-emerald btn-sm">+ Thêm Acc Nhận</button>
+            <button id="btnAddSender" class="btn btn-gold btn-sm">+ Thêm Acc Chuyển</button>
+            <button id="btnResetFlags" class="btn btn-ghost btn-sm">↻ Reset Cờ Chạy Lại</button>
+          </div>
+        </div>
+
+        <div class="bulk-bar" id="bulkBar">
+          <span id="selectedCount">Chưa chọn acc</span>
+          <div class="bulk-actions">
+            <button id="btnStartSel" class="btn btn-primary btn-sm">▶ Chạy Đã Chọn</button>
+            <button id="btnStopSel" class="btn btn-warn btn-sm">⏹ Dừng Đã Chọn</button>
+            <button id="btnResetSel" class="btn btn-ghost btn-sm">↻ Reset Cờ</button>
+            <button id="btnDelSel" class="btn btn-danger btn-sm">🗑 Xóa</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th style="width:32px"><input type="checkbox" id="chkAll" /></th>
+                <th>Tài Khoản / Nhân Vật</th>
+                <th>Vai & Khóa CharID</th>
+                <th>Server</th>
+                <th>Map · Khu</th>
+                <th>Khớp ID (Túi / Rương)</th>
+                <th>Ô Trống</th>
+                <th>Trạng Thái Live</th>
+                <th style="width:130px">Thao Tác</th>
+              </tr>
+            </thead>
+            <tbody id="accountsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: HISTORY -->
+      <section id="tab-history" class="tab-panel">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <h3 class="panel-title">Lịch Sử Giao Dịch Gom Vật Phẩm (Đối Soát)</h3>
+          </div>
+          <div class="toolbar-right">
+            <a href="/api/history/export.csv" class="btn btn-emerald btn-sm">📥 Xuất CSV Excel</a>
+            <button id="btnClearHistory" class="btn btn-danger btn-sm">🗑 Xóa Lịch Sử</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Thời Gian</th>
+                <th>Server</th>
+                <th>Acc Chuyển (#CharID)</th>
+                <th>Acc Nhận (#CharID)</th>
+                <th>Chi Tiết Vật Phẩm</th>
+                <th>Tổng SL</th>
+                <th>Điểm Hẹn</th>
+                <th>Trạng Thái</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="settings-grid">
+          <div class="card">
+            <h4>🎯 Cấu Hình Gom Đồ & Khóa An Toàn</h4>
+            <div class="field">
+              <label>Danh sách ID Vật Phẩm (cách nhau dấu phẩy hoặc dải vd 14-20)</label>
+              <input id="cfgItemIds" class="input" />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label>Map điểm hẹn GD</label>
+                <select id="cfgMeetMap" class="select">
+                  <option value="5">Đảo Kame (Map 5)</option>
+                  <option value="84">Siêu Thị (Map 84)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Khu hẹn (-1 = tự chọn khu vắng)</label>
+                <input id="cfgMeetZone" type="number" class="input" min="-1" max="99" />
+              </div>
+              <div class="field">
+                <label>Timeout phiên GD (giây)</label>
+                <input id="cfgTimeout" type="number" class="input" min="30" max="600" />
+              </div>
+            </div>
+            <div class="chk-list">
+              <label class="chk"><input type="checkbox" id="cfgScanBox" /> Tự quét & rút vật phẩm khớp ID trong Rương nhà (Acc Chuyển)</label>
+              <label class="chk"><input type="checkbox" id="cfgAutoStore" /> Acc Nhận tự về nhà cất đồ vào Rương khi đầy hành trang</label>
+              <label class="chk"><input type="checkbox" id="cfgStrictLock" /> 🔒 Khóa cứng CharID Acc Nhận (cấm fallback so tên, lệch ID chặn GD ngay)</label>
+              <label class="chk"><input type="checkbox" id="cfgAutoStopDone" /> Acc Chuyển sạch đồ tự đóng tab xoay acc tiếp theo</label>
+              <label class="chk"><input type="checkbox" id="cfgKeepReceiver" /> Giữ Acc Nhận luôn đứng sẵn ở điểm hẹn trong lúc gom</label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h4>⚡ Luồng Đa Tab, Tốc Độ & Tối Ưu VPS</h4>
+            <div class="field-row">
+              <div class="field">
+                <label>Số luồng Acc Chuyển song song</label>
+                <input id="cfgMaxTabs" type="number" class="input" min="1" max="200" />
+              </div>
+              <div class="field">
+                <label>Giãn nhịp mở tab (ms)</label>
+                <input id="cfgStagger" type="number" class="input" min="200" max="15000" />
+              </div>
+              <div class="field">
+                <label>Tốc độ game (.NET 10)</label>
+                <input id="cfgSpeed" type="number" step="0.1" class="input" min="1.0" max="4.0" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label>Chế độ Eco (.NET 10)</label>
+                <select id="cfgEco" class="select">
+                  <option value="maponly">MapOnly (nhẹ)</option>
+                  <option value="lite">Lite</option>
+                  <option value="full">Full đồ họa</option>
+                  <option value="blackout">Màn hình đen VPS</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Rộng × Cao cửa sổ</label>
+                <div class="row-gap">
+                  <input id="cfgWinW" type="number" class="input" min="240" max="1920" />
+                  <input id="cfgWinH" type="number" class="input" min="160" max="1080" />
+                </div>
+              </div>
+              <div class="field">
+                <label>FPS giới hạn</label>
+                <input id="cfgFps" type="number" class="input" min="8" max="60" />
+              </div>
+            </div>
+            <div class="chk-list">
+              <label class="chk"><input type="checkbox" id="cfgPrivacy" /> Chế độ ẩn tên tài khoản trên tiêu đề cửa sổ</label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h4>🤖 Tự Giải Captcha NRO & Cảnh Báo Telegram</h4>
+            <div class="chk-list" style="margin-bottom:8px">
+              <label class="chk"><input type="checkbox" id="cfgCaptchaOn" /> Bật tự giải Captcha (mặc định antibug.online nếu để trống Link)</label>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label>API Key Captcha</label>
+                <input id="cfgCaptchaKey" class="input" placeholder="ab_..." />
+              </div>
+              <div class="field">
+                <label>Link API tùy chỉnh (để trống = mặc định)</label>
+                <input id="cfgCaptchaUrl" class="input" placeholder="https://antibug.online/api/solve-text" />
+              </div>
+            </div>
+            <button id="btnCheckCaptcha" class="btn btn-ghost btn-sm" style="margin-bottom:12px">🔍 Kiểm Tra API Key</button>
+            <div class="chk-list" style="margin-bottom:8px">
+              <label class="chk"><input type="checkbox" id="cfgTeleOn" /> Bật cảnh báo Telegram (đầy kho / lệch CharID / timeout)</label>
+            </div>
+            <div class="field-row">
+              <div class="field"><label>Bot Token</label><input id="cfgTeleToken" class="input" /></div>
+              <div class="field"><label>Chat ID</label><input id="cfgTeleChat" class="input" /></div>
+            </div>
+            <button id="btnTestTele" class="btn btn-ghost btn-sm">📨 Gửi Tin Thử Telegram</button>
+          </div>
+
+          <div class="card">
+            <h4>🖥 Thêm Server Tùy Chỉnh (IP:Port)</h4>
+            <div class="field-row">
+              <div class="field"><label>Mã SV</label><input id="svId" class="input" placeholder="vd: lậu1" /></div>
+              <div class="field"><label>Tên hiển thị</label><input id="svName" class="input" placeholder="NRO Custom" /></div>
+              <div class="field"><label>Host / IP</label><input id="svHost" class="input" placeholder="127.0.0.1" /></div>
+              <div class="field"><label>Port</label><input id="svPort" type="number" class="input" value="14445" /></div>
+            </div>
+            <button id="btnAddServer" class="btn btn-ghost btn-sm">+ Lưu Server Tùy Chỉnh</button>
+            <div id="customServerList" class="chip-list" style="margin-top:8px"></div>
+          </div>
+        </div>
+
+        <div class="save-bar">
+          <button id="btnSaveSettings" class="btn btn-primary">💾 Lưu Toàn Bộ Cài Đặt & Đồng Bộ Ngay</button>
+        </div>
+      </section>
+
+      <!-- TAB 4: PROXIES & LOGS -->
+      <section id="tab-proxies" class="tab-panel">
+        <div class="split-grid">
+          <div class="card">
+            <div class="toolbar">
+              <h4>🌐 Danh Sách Proxy (HTTP / SOCKS5)</h4>
+              <div class="row-gap">
+                <button id="btnCheckProxies" class="btn btn-primary btn-sm">⚡ Kiểm Tra Live</button>
+                <button id="btnDelDeadProxies" class="btn btn-danger btn-sm">🗑 Xóa Proxy Die</button>
+              </div>
+            </div>
+            <div class="row-gap" style="margin-bottom:8px">
+              <select id="pxDefaultType" class="select select-sm">
+                <option value="http">HTTP</option>
+                <option value="socks5">SOCKS5</option>
+              </select>
+              <button id="btnImportProxies" class="btn btn-emerald btn-sm">+ Thêm Proxy</button>
+            </div>
+            <textarea id="pxInput" class="textarea" rows="4" placeholder="host:port hoặc host:port:user:pass (mỗi dòng 1 proxy)"></textarea>
+            <div class="table-wrap" style="max-height:300px;margin-top:8px">
+              <table class="tbl">
+                <thead><tr><th>Loại</th><th>Proxy</th><th>Trạng Thái</th><th>Ping</th></tr></thead>
+                <tbody id="proxiesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="toolbar">
+              <h4>📜 Nhật Ký Hoạt Động Live</h4>
+              <div class="row-gap">
+                <select id="logLevelFilter" class="select select-sm">
+                  <option value="ALL">Tất cả</option>
+                  <option value="TRADE">TRADE</option>
+                  <option value="WARN">WARN</option>
+                  <option value="ERR">ERR</option>
+                </select>
+                <button id="btnClearLogs" class="btn btn-ghost btn-sm">🧹 Xóa Log</button>
+              </div>
+            </div>
+            <div id="logsBox" class="logs-box"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: IMPORT ACCOUNTS -->
+  <div id="modalImport" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalImportTitle">Thêm Tài Khoản</h3>
+        <button class="btn btn-ghost btn-sm" data-close="modalImport">✕</button>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Vai trò</label>
+          <select id="impRole" class="select">
+            <option value="receiver">🔒 Acc Nhận (Kho)</option>
+            <option value="sender">📤 Acc Chuyển (Xả đồ)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Server mặc định (nếu dòng không ghi SV)</label>
+          <select id="impServer" class="select"></select>
+        </div>
+        <div class="field">
+          <label>Proxy</label>
+          <select id="impProxy" class="select"></select>
+        </div>
+      </div>
+      <div class="field" id="impLockCharWrap">
+        <label>🔒 Ghim cứng CharID Acc Nhận (để 0 = tự động khóa theo CharID lần đầu đăng nhập)</label>
+        <input id="impLockCharId" type="number" class="input" min="0" value="0" />
+      </div>
+      <div class="field">
+        <label>Danh sách tài khoản (mỗi dòng: <code>taikhoan|matkhau|sv7</code> hoặc <code>taikhoan|matkhau</code>)</label>
+        <textarea id="impRaw" class="textarea" rows="7" placeholder="acc1@gmail.com|matkhau1|sv7&#10;acc2@gmail.com|matkhau2|7"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modalImport">Hủy</button>
+        <button id="btnConfirmImport" class="btn btn-primary">Lưu Danh Sách</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHOOSE LAUNCH MODE (VISIBLE .NET 10 vs HIDDEN RUST IOCP) -->
+  <div id="modalLaunchMode" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3 id="launchModalTitle">Chọn Chế Độ Chạy</h3>
+        <button class="btn btn-ghost btn-sm" data-close="modalLaunchMode">✕</button>
+      </div>
+      <p class="muted" style="margin:0 0 12px">Chọn chạy hiện cửa sổ game hoặc chạy ẩn ngầm siêu nhẹ bằng nhân Rust IOCP:</p>
+      <div class="mode-grid">
+        <button id="btnModeVisible" class="mode-card">
+          <div class="mode-icon">👁</div>
+          <div class="mode-title">[1] Chạy Hiện Tab (.NET 10)</div>
+          <div class="mode-desc">Mở cửa sổ game trực tiếp trên màn hình để quan sát quá trình rút rương & giao dịch.</div>
+        </button>
+        <button id="btnModeHidden" class="mode-card mode-card-gold">
+          <div class="mode-icon">👻</div>
+          <div class="mode-title">[2] Chạy Ẩn Tab (Rust IOCP)</div>
+          <div class="mode-desc">Chạy ngầm 0 cửa sổ (~52 KB RAM/acc, 0% GPU) trên 1 tiến trình nro-swarm.exe — tối ưu VPS!</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LOCK RECEIVER CHAR ID -->
+  <div id="modalLockChar" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>🔒 Khóa Cứng CharID Acc Nhận</h3>
+        <button class="btn btn-ghost btn-sm" data-close="modalLockChar">✕</button>
+      </div>
+      <p class="muted" id="lockCharDesc" style="margin:0 0 10px"></p>
+      <div class="field">
+        <label>Nhập CharID cần khóa cứng (nhập <code>0</code> để mở khóa tự động nhận theo lần login kế)</label>
+        <input id="lockCharInput" type="number" class="input" min="0" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modalLockChar">Đóng</button>
+        <button id="btnSaveLockChar" class="btn btn-emerald">🔒 Lưu Khóa CharID</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/render.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
