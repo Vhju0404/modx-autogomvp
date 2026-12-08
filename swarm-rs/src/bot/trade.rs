@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::bot::fsm::OutboundMsg;
 use crate::bot::inventory::{
-    count_free_slots, count_matched, diff_transferred_items, find_first_matched_slot,
+    count_free_slots, count_matched, diff_transferred_items,
     find_matched_bag_slots, is_target_item, snapshot_bag_counts,
 };
 use crate::bot::profile::{
@@ -46,9 +46,15 @@ pub struct TradeEngine {
     arrived_home_at: i64,
     last_chest_progress_at: i64,
     last_chest_sig: (i32, i32, usize, usize),
+    chest_menu_sent: bool,
+    chest_skip_slots: Vec<i8>,
+    chest_last_slot: i8,
+    chest_slot_tries: u8,
     zone_ask_at: i64,
     zone_sw_at: i64,
     zones_seen_ms: i64,
+    pending_pick_zone: i8,
+    partner_seen_at: i64,
     sent_arrived: bool,
     sent_invited: bool,
     sent_lock: bool,
@@ -82,9 +88,15 @@ impl Default for TradeEngine {
             arrived_home_at: 0,
             last_chest_progress_at: 0,
             last_chest_sig: (0, 0, 0, 0),
+            chest_menu_sent: false,
+            chest_skip_slots: Vec::new(),
+            chest_last_slot: -1,
+            chest_slot_tries: 0,
             zone_ask_at: 0,
             zone_sw_at: 0,
             zones_seen_ms: 0,
+            pending_pick_zone: -1,
+            partner_seen_at: 0,
             sent_arrived: false,
             sent_invited: false,
             sent_lock: false,
@@ -301,188 +313,6 @@ impl TradeEngine {
         }
     }
 
-    fn tick_prep_home(
-        &mut self,
-        a: &TradeAssignment,
-        st: &mut SessionState,
-        profile: &GomProfile,
-        nav: &mut Navigator,
-        graph: &Arc<MapGraph>,
-        world: &Arc<SharedWorld>,
-        now_ms: i64,
-        pkts: &mut Vec<Packet>,
-        out: &mut Vec<OutboundMsg>,
-    ) {
-        let home = 21 + st.gender.clamp(0, 2) as u16;
-        if st.map_id != home {
-            self.arrived_home_at = 0;
-            if !nav.is_busy() || nav.target_map != Some(home) {
-                nav.goto(home, st.map_id);
-            }
-            pkts.extend(nav.tick(st, graph, world, now_ms));
-            self.status = "Về nhà thao tác rương".into();
-            return;
-        }
-        let (bq, _) = count_matched(&st.bag, &a.target_item_ids);
-        let (xq, _) = count_matched(&st.box_items, &a.target_item_ids);
-        let sig = (bq, xq, count_free_slots(&st.bag), count_free_slots(&st.box_items));
-        if self.arrived_home_at == 0 {
-            self.arrived_home_at = now_ms;
-            self.last_chest_progress_at = now_ms;
-            self.last_chest_sig = sig;
-        } else if sig != self.last_chest_sig {
-            self.last_chest_sig = sig;
-            self.last_chest_progress_at = now_ms;
-        }
-        if now_ms - self.arrived_home_at > 25_000 || now_ms - self.last_chest_progress_at > 8_000 {
-            out.push(OutboundMsg::inventory_synced(st, profile, world, false, false, "prep_timeout"));
-            self.set_sub(TradeSub::NavMeetMap, format!("Ra điểm hẹn M{}", a.meet_map_id), now_ms);
-            return;
-        }
-        if now_ms - self.chest_at < 650 { return; }
-        self.chest_at = now_ms;
-
-        if a.pre_action == "withdraw_items" {
-            let bag_free = count_free_slots(&st.bag);
-            if bag_free > 0 {
-                if let Some(slot) = find_first_matched_slot(&st.box_items, &a.target_item_ids) {
-                    pkts.push(tx::get_item(0, slot));
-                    self.status = format!("Rút đồ từ rương ô #{}...", slot);
-                    return;
-                }
-            }
-        } else if a.pre_action == "store_items" {
-            let box_free = count_free_slots(&st.box_items);
-            if box_free > 0 {
-                if let Some(slot) = find_first_matched_slot(&st.bag, &a.target_item_ids) {
-                    pkts.push(tx::get_item(1, slot));
-                    self.status = format!("Cất đồ vào rương ô #{}...", slot);
-                    return;
-                }
-            }
-        }
-        out.push(OutboundMsg::inventory_synced(st, profile, world, false, false, &format!("prep_{}", a.pre_action)));
-        self.set_sub(TradeSub::NavMeetMap, format!("Ra điểm hẹn M{}", a.meet_map_id), now_ms);
-    }
-
-    fn tick_zone(&mut self, a: &TradeAssignment, st: &SessionState, now_ms: i64, pkts: &mut Vec<Packet>, out: &mut Vec<OutboundMsg>) {
-        if st.map_id != a.meet_map_id {
-            self.set_sub(TradeSub::NavMeetMap, "Quay lại điểm hẹn".into(), now_ms);
-            return;
-        }
-        if a.meet_zone_id >= 0 {
-            if st.zone_id == a.meet_zone_id {
-                self.set_sub(TradeSub::ApproachPartner, format!("Đợi #{} ở K{}", a.partner_char_id, st.zone_id), now_ms);
-                return;
-            }
-            if self.zone_tries >= 4 {
-                out.push(OutboundMsg::MeetZoneFailed {
-                    session_id: a.session_id.clone(),
-                    meet_map_id: a.meet_map_id,
-                    meet_zone_id: a.meet_zone_id,
-                    reason: format!("Không vào được K{}", a.meet_zone_id),
-                });
-                if let Some(act) = self.active.as_mut() { act.meet_zone_id = -1; }
-                self.zone_tries = 0;
-                return;
-            }
-            if now_ms - self.zone_sw_at >= 3000 {
-                self.zone_sw_at = now_ms;
-                self.zone_tries += 1;
-                pkts.push(tx::request_change_zone(a.meet_zone_id));
-            }
-            self.status = format!("Vào khu hẹn K{}", a.meet_zone_id);
-            return;
-        }
-        if !a.is_zone_picker && now_ms - self.arrived_meet_at < 4500 {
-            self.status = "Chờ Acc Nhận chốt khu...".into();
-            return;
-        }
-        if st.zone_id >= 2 && st.count_other_players() <= 2 {
-            self.lock_meet_zone(st, now_ms, out);
-            return;
-        }
-        if st.zones_updated_ms > self.zones_seen_ms && !st.zones.is_empty() {
-            self.zones_seen_ms = st.zones_updated_ms;
-            let best = st.zones.iter()
-                .filter(|z| z.zone_id >= 2 && (z.max_players <= 0 || z.num_players < z.max_players - 1))
-                .min_by_key(|z| z.num_players)
-                .map(|z| z.zone_id);
-            if let Some(bz) = best {
-                if bz != st.zone_id {
-                    pkts.push(tx::request_change_zone(bz));
-                    return;
-                }
-                self.lock_meet_zone(st, now_ms, out);
-                return;
-            }
-        }
-        if now_ms - self.zone_ask_at >= 4000 {
-            self.zone_ask_at = now_ms;
-            pkts.push(tx::open_ui_zone());
-        }
-        self.status = "Tìm khu vắng điểm hẹn...".into();
-    }
-
-    fn lock_meet_zone(&mut self, st: &SessionState, now_ms: i64, out: &mut Vec<OutboundMsg>) {
-        if let Some(act) = self.active.as_mut() {
-            act.meet_zone_id = st.zone_id;
-            if !self.zone_locked_sent {
-                self.zone_locked_sent = true;
-                out.push(OutboundMsg::MeetZoneLocked {
-                    session_id: act.session_id.clone(),
-                    meet_map_id: st.map_id,
-                    meet_zone_id: st.zone_id,
-                    zone_players: st.others.len() + 1,
-                    zone_max: 15,
-                });
-            }
-        }
-        self.set_sub(TradeSub::ApproachPartner, format!("Chốt khu K{}", st.zone_id), now_ms);
-    }
-
-    fn tick_approach(&mut self, a: &TradeAssignment, st: &mut SessionState, now_ms: i64, pkts: &mut Vec<Packet>, out: &mut Vec<OutboundMsg>) {
-        if st.map_id != a.meet_map_id {
-            self.set_sub(TradeSub::NavMeetMap, "Quay lại điểm hẹn".into(), now_ms);
-            return;
-        }
-        if a.meet_zone_id >= 0 && st.zone_id != a.meet_zone_id {
-            self.set_sub(TradeSub::FindOrJoinZone, format!("Vào K{}", a.meet_zone_id), now_ms);
-            return;
-        }
-        // KHÓA CỨNG CHARID: chỉ tìm đúng c.char_id == a.partner_char_id (không tìm theo tên!)
-        let partner = st.others.iter().find(|c| c.char_id == a.partner_char_id).cloned();
-        let Some(p) = partner else {
-            self.status = format!("Đợi #{} ({}) K{}", a.partner_char_id, a.partner_char_name, st.zone_id);
-            return;
-        };
-        if !self.sent_arrived {
-            self.sent_arrived = true;
-            out.push(OutboundMsg::trade_progress(&a.session_id, "arrived", 0, vec![], 0, 0, 0, 0, 0, 0, 0, ""));
-        }
-        if (st.cx - p.x).abs() > 35 || (st.cy - p.y).abs() > 35 {
-            if now_ms - self.last_move_at >= 180 {
-                self.last_move_at = now_ms;
-                crate::world::xmap::teleport_to(st, p.x, p.y, true, pkts);
-            }
-            self.status = format!("Áp sát #{}", p.char_id);
-            return;
-        }
-        if a.is_giver() {
-            if now_ms - self.last_invite_at >= 2500 {
-                self.last_invite_at = now_ms;
-                pkts.push(tx::giaodich(0, a.partner_char_id, -1, -1));
-                if !self.sent_invited {
-                    self.sent_invited = true;
-                    out.push(OutboundMsg::trade_progress(&a.session_id, "invited", 0, vec![], 0, 0, 0, 0, 0, 0, 0, ""));
-                }
-            }
-            self.status = format!("Mời GD #{} ({})", a.partner_char_id, p.name);
-        } else {
-            self.status = format!("Chờ #{} mời GD", a.partner_char_id);
-        }
-    }
-
     fn tick_put(&mut self, a: &TradeAssignment, st: &mut SessionState, now_ms: i64, pkts: &mut Vec<Packet>, out: &mut Vec<OutboundMsg>) {
         if !st.trade.open {
             if now_ms - self.panel_opened_at > 3000 { self.abort("Bảng GD đóng bất ngờ", true, st, pkts, out); }
@@ -629,6 +459,13 @@ impl TradeEngine {
         self.arrived_home_at = 0;
         self.last_chest_progress_at = 0;
         self.last_chest_sig = (0, 0, 0, 0);
+        self.chest_menu_sent = false;
+        self.chest_skip_slots.clear();
+        self.chest_last_slot = -1;
+        self.chest_slot_tries = 0;
+        self.zone_sw_at = 0;
+        self.pending_pick_zone = -1;
+        self.partner_seen_at = 0;
         self.sent_arrived = false;
         self.sent_invited = false;
         self.sent_lock = false;
@@ -643,142 +480,9 @@ impl TradeEngine {
     }
 }
 
+#[path = "trade_nav.rs"]
+mod trade_nav;
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strict_char_id_rejects_zero_and_mismatch() {
-        let mut eng = TradeEngine::default();
-        eng.assign(TradeAssignment {
-            session_id: "s1".into(),
-            role: "receiver".into(),
-            partner_char_id: 777001,
-            partner_char_name: "SenderA".into(),
-            target_item_ids: vec![457, 14],
-            ..Default::default()
-        }, 1000);
-        assert!(eng.should_accept_invite(777001));
-        assert!(!eng.should_accept_invite(777002));
-        assert!(!eng.should_accept_invite(0));
-    }
-
-    #[test]
-    fn rejects_assign_without_partner_char_id() {
-        let mut eng = TradeEngine::default();
-        eng.assign(TradeAssignment {
-            session_id: "s2".into(),
-            partner_char_id: 0,
-            partner_char_name: "OnlyName".into(),
-            ..Default::default()
-        }, 1000);
-        assert!(!eng.is_active());
-    }
-
-    #[test]
-    fn verify_partner_offer_rejects_unlisted_item() {
-        assert!(verify_partner_offer_multi(&[457, 14], &[(457, 5), (14, 1)]).is_ok());
-        assert!(verify_partner_offer_multi(&[457, 14], &[(457, 5), (999, 1)]).is_err());
-        assert!(verify_partner_offer_multi(&[457], &[]).is_err());
-    }
-
-    #[test]
-    fn ignores_stale_closed_event_before_panel_opens() {
-        let mut eng = TradeEngine::default();
-        eng.assign(TradeAssignment {
-            session_id: "s3".into(),
-            role: "giver".into(),
-            partner_char_id: 555001,
-            meet_map_id: MAP_DAO_KAME,
-            ..Default::default()
-        }, 1000);
-        let mut st = SessionState::default();
-        st.map_id = 1;
-        st.trade.closed_event = true;
-        let profile = GomProfile::default();
-        let mut nav = Navigator::default();
-        let graph = Arc::new(MapGraph::nro_default());
-        let world = SharedWorld::load(std::path::Path::new("."));
-        let mut pkts = Vec::new();
-        let mut out = Vec::new();
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1200, &mut pkts, &mut out);
-        assert_eq!(eng.sub, TradeSub::NavMeetMap);
-        assert!(!st.trade.closed_event);
-    }
-
-    #[test]
-    fn receiver_does_not_lock_before_partner_locks_valid_items() {
-        let mut eng = TradeEngine::default();
-        eng.assign(TradeAssignment {
-            session_id: "s4".into(),
-            role: "receiver".into(),
-            partner_char_id: 666001,
-            target_item_ids: vec![457],
-            ..Default::default()
-        }, 1000);
-        let mut st = SessionState::default();
-        st.trade.open = true;
-        st.trade.partner_id = 666001;
-        let profile = GomProfile { role: "receiver".into(), ..Default::default() };
-        let mut nav = Navigator::default();
-        let graph = Arc::new(MapGraph::nro_default());
-        let world = SharedWorld::load(std::path::Path::new("."));
-        let mut pkts = Vec::new();
-        let mut out = Vec::new();
-        // Open panel -> enters WaitLockAndVerify
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1100, &mut pkts, &mut out);
-        assert_eq!(eng.sub, TradeSub::WaitLockAndVerify);
-        // Tick after 1s while friend_locked=false -> MUST NOT send giaodich(5)!
-        pkts.clear();
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 2100, &mut pkts, &mut out);
-        assert!(pkts.is_empty(), "receiver must wait for partner lock before sending lock");
-        // Partner locks with unlisted item 999 -> MUST abort & send giaodich(3)!
-        st.trade.friend_locked = true;
-        st.trade.friend_items = vec![(999, 1)];
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 2200, &mut pkts, &mut out);
-        assert!(!eng.is_active(), "receiver must abort on unlisted item before locking");
-        assert!(!pkts.is_empty() && pkts[0].cmd == -86 && pkts[0].data[0] == 3);
-    }
-
-    #[test]
-    fn put_item_sends_zero_wire_qty_for_non_stackable_and_full_qty_for_stackable() {
-        use crate::state::ItemSlot;
-        let mut eng = TradeEngine::default();
-        eng.assign(TradeAssignment {
-            session_id: "s5".into(),
-            role: "giver".into(),
-            partner_char_id: 777001,
-            target_item_ids: vec![14, 457],
-            max_slots: 8,
-            ..Default::default()
-        }, 1000);
-        let mut st = SessionState::default();
-        st.trade.open = true;
-        st.trade.partner_id = 777001;
-        st.bag = vec![
-            Some(ItemSlot { template_id: 14, quantity: 1, index_ui: 0, options: vec![] }),   // single item -> wire_qty = 0
-            Some(ItemSlot { template_id: 457, quantity: 50, index_ui: 1, options: vec![] }), // stackable -> wire_qty = 50
-        ];
-        let profile = GomProfile::default();
-        let mut nav = Navigator::default();
-        let graph = Arc::new(MapGraph::nro_default());
-        let world = SharedWorld::load(std::path::Path::new("."));
-        let mut pkts = Vec::new();
-        let mut out = Vec::new();
-        // Tick 1: opens panel & puts slot 0 (qty 1 -> wire 0)
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1500, &mut pkts, &mut out);
-        assert_eq!(pkts.len(), 1);
-        assert_eq!(pkts[0].cmd, -86);
-        assert_eq!(pkts[0].data[0], 2);
-        assert_eq!(pkts[0].data[1], 0);
-        let q0 = i32::from_be_bytes([pkts[0].data[2], pkts[0].data[3], pkts[0].data[4], pkts[0].data[5]]);
-        assert_eq!(q0, 0, "Panel.cs sends wire_qty=0 for single/non-stackable item (qty <= 1)");
-
-        // Tick 2 (+400ms): puts slot 1 (qty 50 -> wire 50)
-        pkts.clear();
-        eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1900, &mut pkts, &mut out);
-        assert_eq!(pkts.len(), 1);
-        let q1 = i32::from_be_bytes([pkts[0].data[2], pkts[0].data[3], pkts[0].data[4], pkts[0].data[5]]);
-        assert_eq!(q1, 50, "Panel.cs sends wire_qty=50 for stackable item (qty > 1)");
-    }
-}
+#[path = "trade_tests.rs"]
+mod tests;

@@ -13,7 +13,7 @@ import (
 	"auto-gom-vp/internal/store"
 )
 
-const AppVersion = "v1.0.0"
+const AppVersion = "v1.0.1"
 
 // App nối tầng Store, Manager đa tab / TradeHub và tầng Web HTTP/SSE QLTK.
 type App struct {

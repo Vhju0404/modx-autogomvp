@@ -104,29 +104,34 @@ impl MapGrid {
         types.get(ty * self.tmw as usize + tx).copied().unwrap_or(0)
     }
 
-    /// Mirror `GameOps.FindFloorY(x, refY)`: nearest `T_TOP` surface tile.
+    /// Mirror `GameOps.FindFloorY(x, refY)`: nearest `T_TOP` surface tile (scanning full height including bottom row,
+    /// with horizontal fallback if spawn column is over open edge/water).
     pub fn find_floor_y(&self, types: &[i32], x: i16, ref_y: i16) -> i16 {
         let pxw = self.pxw();
         let pxh = self.pxh();
         if pxw <= 0 || pxh <= 0 || types.is_empty() {
             return ref_y;
         }
-        let cx = x.clamp(TILE_SIZE, (pxw - TILE_SIZE).max(TILE_SIZE));
-        let start_y = ((ref_y.clamp(TILE_SIZE, pxh - TILE_SIZE)) / TILE_SIZE) * TILE_SIZE;
+        let max_x = (pxw - TILE_SIZE).max(TILE_SIZE);
+        let max_y = (pxh - TILE_SIZE).max(TILE_SIZE);
+        let start_y = ((ref_y.clamp(TILE_SIZE, max_y)) / TILE_SIZE) * TILE_SIZE;
 
-        let mut y = start_y;
-        while y < pxh - TILE_SIZE {
-            if (self.tile_type_at_pixel(types, cx, y) & T_TOP) == T_TOP {
-                return y;
+        for dx in [0i16, 24, -24, 48, -48, 72, -72] {
+            let cx = (x + dx).clamp(TILE_SIZE, max_x);
+            let mut y = start_y;
+            while y < pxh {
+                if (self.tile_type_at_pixel(types, cx, y) & T_TOP) == T_TOP {
+                    return y;
+                }
+                y += TILE_SIZE;
             }
-            y += TILE_SIZE;
-        }
-        let mut y2 = start_y;
-        while y2 >= TILE_SIZE {
-            if (self.tile_type_at_pixel(types, cx, y2) & T_TOP) == T_TOP {
-                return y2;
+            let mut y2 = start_y;
+            while y2 >= TILE_SIZE {
+                if (self.tile_type_at_pixel(types, cx, y2) & T_TOP) == T_TOP {
+                    return y2;
+                }
+                y2 -= TILE_SIZE;
             }
-            y2 -= TILE_SIZE;
         }
         ref_y
     }

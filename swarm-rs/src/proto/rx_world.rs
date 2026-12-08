@@ -130,6 +130,8 @@ pub fn handle_sub_command(
             st.body = read_item_array(rd)?;
             st.bag = read_item_array(rd)?;
             st.box_items = read_item_array(rd)?;
+            st.bag_synced = true;
+            st.box_synced = true;
             recount_potions(st, world);
             replies.push(tx::update_caption(st.gender));
         }

@@ -123,7 +123,7 @@ pub fn find_matched_bag_slots(
         if !is_target_item(it.template_id, targets) || !is_tradable(it) {
             continue;
         }
-        let ui = if it.index_ui >= 0 { it.index_ui } else { arr_idx as i8 };
+        let ui = arr_idx as i8;
         if rejected.contains(&ui) {
             continue;
         }
@@ -132,11 +132,15 @@ pub fn find_matched_bag_slots(
     out
 }
 
-pub fn find_first_matched_slot(items: &[Option<ItemSlot>], targets: &[i16]) -> Option<i8> {
+pub fn find_first_matched_slot(items: &[Option<ItemSlot>], targets: &[i16], skip_slots: &[i8]) -> Option<i8> {
     for (arr_idx, opt) in items.iter().enumerate() {
         let Some(it) = opt.as_ref() else { continue; };
+        let slot = arr_idx as i8;
+        if skip_slots.contains(&slot) {
+            continue;
+        }
         if is_target_item(it.template_id, targets) && is_tradable(it) {
-            return Some(if it.index_ui >= 0 { it.index_ui } else { arr_idx as i8 });
+            return Some(slot);
         }
     }
     None

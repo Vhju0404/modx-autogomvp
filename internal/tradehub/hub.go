@@ -261,6 +261,13 @@ func (h *Hub) handleSenderSyncedLocked(acc model.Account, inv socket.InventorySy
 			sess.SenderBoxQty = inv.BoxMatchedQty
 			sess.SenderBoxSlots = inv.BoxMatchedSlots
 			sess.SenderBagFree = inv.BagFree
+			if !sess.AssignedSent {
+				if settings.ScanBox && inv.BoxMatchedQty > 0 && inv.BagFree > 0 {
+					sess.SenderPreAction = "withdraw_items"
+				} else {
+					sess.SenderPreAction = "none"
+				}
+			}
 			if !sess.AssignedSent && sess.Session.GiverCharID > 0 && sess.Session.ReceiverCharID > 0 {
 				sess.AssignedSent = true
 				sess.Session.Stage = "navigating"

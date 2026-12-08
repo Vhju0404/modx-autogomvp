@@ -58,6 +58,19 @@ namespace Mod.Gom
                 bool armed = gomEng.HasPendingDoneStop;
                 gomEng.AssignTrade(new GomTradeAssignment { SessionId = "s3", PartnerCharId = 888001, TargetItemIds = new List<int> { 457 } });
                 check("Gom.Engine.AssignTrade resets pending _doneStopAt", armed && !gomEng.HasPendingDoneStop && gomEng.Trade.IsActive);
+
+                // 7. Regression: arrItemBox items with default indexUI==0 MUST return true array index (not 0) + support skipSlots
+                var boxWithZeroUi = new Item[] { Mk(12, 1, 0, false), null, Mk(457, 10, 0, false), Mk(457, 20, 0, false) };
+                int firstSlot = GomInventory.FindFirstMatchedSlot(boxWithZeroUi, targets);
+                int skippedSlot = GomInventory.FindFirstMatchedSlot(boxWithZeroUi, targets, new HashSet<int> { 2 });
+                check("Gom.Inventory.FindFirstMatchedSlot uses true array index & skipSlots", firstSlot == 2 && skippedSlot == 3);
+
+                // 8. Regression: ComputeApproachTarget waits for sky landing <4s then converges directly on hovering partner (no 100s deadlock)
+                var apWait = GomTradeEngine.ComputeApproachTarget(300, 5, 336, false, 1500);
+                var apHoverDone = GomTradeEngine.ComputeApproachTarget(300, 120, 336, false, 4500);
+                var apGround = GomTradeEngine.ComputeApproachTarget(300, 330, 336, false, 100);
+                check("Gom.ApproachTarget handles sky landing and hover fallback without deadlock",
+                    apWait.dstY == 336 && apWait.waitLanding && apHoverDone.dstY == 120 && !apHoverDone.waitLanding && apGround.dstY == 336 && !apGround.waitLanding);
             };
         }
     }

@@ -37,9 +37,11 @@ type Manager struct {
 	runtimes       map[string]*model.AccountRuntime
 	logs           []model.LogEntry
 	logSeq         int64
-	batchRunning   bool
-	batchHeadless  bool
-	batchStepping  bool
+	batchRunning      bool
+	batchHeadless     bool
+	batchStepping     bool
+	hasLastLaunchMode bool
+	lastLaunchHeadless bool
 	swarmRamMB     int
 	inMaintenance  bool
 	maintMessage   string
@@ -146,6 +148,8 @@ func (m *Manager) StartAccount(accountID string, headlessOverride *bool) error {
 	headless := cfg.Headless
 	if headlessOverride != nil {
 		headless = *headlessOverride
+		m.hasLastLaunchMode = true
+		m.lastLaunchHeadless = headless
 	}
 	// Bảo đảm giãn nhịp khởi chạy nhẹ chống nghẽn login
 	wait := time.Duration(cfg.StaggerMs) * time.Millisecond
@@ -449,7 +453,11 @@ func (m *Manager) applyEffects(effects []tradehub.Effect) {
 			m.mu.RLock()
 			hl := m.batchHeadless
 			if !m.batchRunning {
-				hl = cfg.Headless
+				if m.hasLastLaunchMode {
+					hl = m.lastLaunchHeadless
+				} else {
+					hl = cfg.Headless
+				}
 			}
 			m.mu.RUnlock()
 			go func(accID string, useHL bool) {

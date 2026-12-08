@@ -141,21 +141,22 @@ namespace Mod.Gom
                 var it = bag[i];
                 if (it?.template == null) continue;
                 if (!IsTarget(it.template.id, targetIds) || !IsTradable(it)) continue;
-                sbyte ui = (sbyte)(it.indexUI >= 0 ? it.indexUI : i);
+                sbyte ui = (sbyte)i;
                 if (rejectedUi != null && rejectedUi.Contains(ui)) continue;
                 dst.Add((i, ui));
             }
         }
 
-        public static int FindFirstMatchedSlot(Item[] arr, IList<int> targetIds)
+        public static int FindFirstMatchedSlot(Item[] arr, IList<int> targetIds, HashSet<int> skipSlots = null)
         {
             if (arr == null || targetIds == null || targetIds.Count == 0) return -1;
             for (int i = 0; i < arr.Length; i++)
             {
+                if (skipSlots != null && skipSlots.Contains(i)) continue;
                 var it = arr[i];
                 if (it?.template == null) continue;
                 if (IsTarget(it.template.id, targetIds) && IsTradable(it))
-                    return it.indexUI >= 0 ? it.indexUI : i;
+                    return i;
             }
             return -1;
         }

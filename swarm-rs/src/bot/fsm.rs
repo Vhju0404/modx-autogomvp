@@ -233,7 +233,7 @@ impl BotFsm {
         let ids_changed = self.profile.settings.target_item_ids != p.settings.target_item_ids
             || self.profile.settings.scan_box != p.settings.scan_box;
         self.profile = p;
-        if ids_changed {
+        if ids_changed || !self.trade.is_active() {
             self.sync_requested = true;
         }
     }
@@ -364,7 +364,7 @@ impl BotFsm {
             return pkts;
         }
 
-        // 5. Idle(100): Acc Nhận đứng chờ ở điểm hẹn; Acc Chuyển chờ QLTK phân phiên
+        // 5. Idle(100): Acc Nhận đứng chờ ở điểm hẹn (hạ cánh xuống mặt đất nếu vừa đổi khu); Acc Chuyển chờ QLTK phân phiên
         if self.profile.is_receiver() {
             let meet_map = self.profile.settings.meet_map_id;
             if st.map_id != meet_map && st.char_id > 0 {
@@ -374,9 +374,11 @@ impl BotFsm {
                 pkts.extend(self.nav.tick(st, graph, world, now_ms));
                 self.set_state("MEET_NAV", &format!("Di chuyển tới điểm hẹn M{}", meet_map));
             } else {
+                self.trade.ensure_grounded_idle(st, now_ms, &mut pkts);
                 self.set_state("STANDBY", &format!("Đứng kho chờ gom (CharID #{})", st.char_id));
             }
         } else {
+            self.trade.ensure_grounded_idle(st, now_ms, &mut pkts);
             let (bq, _) = count_matched(&st.bag, &self.profile.settings.target_item_ids);
             let (xq, _) = count_matched(&st.box_items, &self.profile.settings.target_item_ids);
             self.set_state("QUEUE_WAIT", &format!("Chờ lượt xả đồ (túi:{} · rương:{})", bq, xq));
@@ -459,5 +461,55 @@ mod tests {
             5000,
         );
         assert!(fsm.pending_outbound.iter().any(|m| matches!(m, OutboundMsg::InventorySynced { reason, .. } if reason == "trade_preempt_sync")));
+    }
+
+    #[test]
+    fn me_load_all_sets_bag_and_box_synced_for_immediate_initial_sync() {
+        use crate::proto::codec::Writer;
+        let world = SharedWorld::load(std::path::Path::new("."));
+        let graph = Arc::new(MapGraph::nro_default());
+        let mut st = SessionState::default();
+        st.hp = 100;
+        st.hp_max = 100;
+        let mut w = Writer::with_capacity(96);
+        w.write_i8(0); // sub=0 ME_LOAD_ALL
+        w.write_i32(777123); // char_id
+        w.write_u8(1); // task_id
+        w.write_i8(0); // gender
+        w.write_i16(0); // head
+        w.write_utf("TestAcc");
+        w.write_i8(0); // pk
+        w.write_i8(0); // type_pk
+        w.write_raw(&10000i64.to_be_bytes()); // power
+        w.write_i16(0); // eff5_hp
+        w.write_i16(0); // eff5_mp
+        w.write_i8(0); // nclass
+        w.write_u8(0); // n_sk
+        w.write_raw(&0i64.to_be_bytes()); // xu
+        w.write_i32(0); // luong_khoa
+        w.write_i32(0); // luong
+        w.write_u8(0); // body len=0
+        w.write_u8(1); // bag len=1 (empty slot)
+        w.write_i16(-1);
+        w.write_u8(2); // box len=2: slot 0 empty, slot 1 has Thoi Vang (457 x 15)
+        w.write_i16(-1);
+        w.write_i16(457);
+        w.write_i32(15);
+        w.write_utf("");
+        w.write_utf("");
+        w.write_u8(0);
+        let pkt = Packet { cmd: -30, data: w.into_bytes() };
+        let _ = rx::handle_packet(&pkt, &mut st, &world, 1000);
+        assert!(st.bag_synced && st.box_synced, "ME_LOAD_ALL must mark both bag_synced and box_synced");
+        let mut fsm = BotFsm::new(GomProfile::default());
+        fsm.tick(&mut st, &world, &graph, 1200);
+        assert_eq!(fsm.pending_outbound.len(), 1);
+        match &fsm.pending_outbound[0] {
+            OutboundMsg::InventorySynced { box_matched_qty, bag_free, .. } => {
+                assert_eq!(*box_matched_qty, 15);
+                assert_eq!(*bag_free, 1);
+            }
+            other => panic!("expected InventorySynced, got {:?}", other),
+        }
     }
 }

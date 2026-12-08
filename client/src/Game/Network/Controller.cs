@@ -2042,6 +2042,7 @@ public class Controller : IMessageHandler
 						Char.myCharz().arrItemBox[num145].quantity = msg.reader().readInt();
 						Char.myCharz().arrItemBox[num145].info = msg.reader().readUTF();
 						Char.myCharz().arrItemBox[num145].content = msg.reader().readUTF();
+						Char.myCharz().arrItemBox[num145].indexUI = num145;
 						int num147 = msg.reader().readUnsignedByte();
 						if (num147 != 0)
 						{
@@ -2080,10 +2081,13 @@ public class Controller : IMessageHandler
 				{
 					sbyte b61 = msg.reader().readByte();
 					int quantity2 = msg.reader().readInt();
-					Char.myCharz().arrItemBox[b61].quantity = quantity2;
-					if (Char.myCharz().arrItemBox[b61].quantity == 0)
+					if (Char.myCharz().arrItemBox != null && b61 >= 0 && b61 < Char.myCharz().arrItemBox.Length && Char.myCharz().arrItemBox[b61] != null)
 					{
-						Char.myCharz().arrItemBox[b61] = null;
+						Char.myCharz().arrItemBox[b61].quantity = quantity2;
+						if (Char.myCharz().arrItemBox[b61].quantity <= 0)
+						{
+							Char.myCharz().arrItemBox[b61] = null;
+						}
 					}
 				}
 				break;
@@ -5579,6 +5583,7 @@ public class Controller : IMessageHandler
 					Char.myCharz().arrItemBox[num10].quantity = msg.reader().readInt();
 					Char.myCharz().arrItemBox[num10].info = msg.reader().readUTF();
 					Char.myCharz().arrItemBox[num10].content = msg.reader().readUTF();
+					Char.myCharz().arrItemBox[num10].indexUI = num10;
 					Char.myCharz().arrItemBox[num10].itemOption = new ItemOption[msg.reader().readByte()];
 					for (int num12 = 0; num12 < Char.myCharz().arrItemBox[num10].itemOption.Length; num12++)
 					{

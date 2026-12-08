@@ -399,3 +399,30 @@ func TestSyncAccountFlagsUnblocksOnlineReceiver(t *testing.T) {
 		t.Fatalf("expected unblocked receiver #222 to be assigned after SyncAccountFlags, got %+v", ag)
 	}
 }
+
+func TestLateBoxSyncUpdatesSenderPreActionBeforeAssign(t *testing.T) {
+	hub := NewHub(func() time.Time { return time.Now() })
+	cfg := model.DefaultSettings()
+	cfg.TargetItemIDs = []int{457}
+	cfg.ScanBox = true
+
+	r1 := model.Account{ID: "r1", Username: "kho1", Role: model.RoleReceiver, Server: "sv7", Enabled: true}
+	s1 := model.Account{ID: "s1", Username: "send1", Role: model.RoleSender, Server: "sv7", Enabled: true}
+	accs := []model.Account{r1, s1}
+
+	// Sender initially syncs with BagMatchedQty=5, BoxMatchedQty=0 while Receiver is still waking up
+	e1 := hub.OnInventorySynced(s1, socket.InventorySyncedPayload{CharID: 5001, CharName: "Send1", BagMatchedQty: 5, BagMatchedSlots: 1, BoxMatchedQty: 0, BagFree: 10}, accs, cfg)
+	if hasEffect(e1, EffectWakeReceiver, "r1") == nil {
+		t.Fatalf("expected receiver r1 wake effect")
+	}
+
+	// Late cmd -35 arrives on Sender reporting BoxMatchedQty=20 BEFORE Receiver finishes syncing!
+	hub.OnInventorySynced(s1, socket.InventorySyncedPayload{CharID: 5001, CharName: "Send1", BagMatchedQty: 5, BagMatchedSlots: 1, BoxMatchedQty: 20, BoxMatchedSlots: 2, BagFree: 10}, accs, cfg)
+
+	// Now Receiver finishes syncing -> Sender's trade_assign MUST carry pre_action="withdraw_items"!
+	e2 := hub.OnInventorySynced(r1, socket.InventorySyncedPayload{CharID: 9001, CharName: "Kho1", BagFree: 10, BoxFree: 10}, accs, cfg)
+	ag := hasEffect(e2, EffectSendTradeAssign, "s1")
+	if ag == nil || ag.Assign.PreAction != "withdraw_items" {
+		t.Fatalf("expected late box sync to upgrade SenderPreAction to withdraw_items, got %+v", ag)
+	}
+}

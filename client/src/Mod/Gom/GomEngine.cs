@@ -54,7 +54,7 @@ namespace Mod.Gom
                 for (int i = 0; i < prevIds.Count; i++)
                     if (prevIds[i] != Config.TargetItemIds[i]) { changed = true; break; }
             }
-            if (changed) _syncRequested = true;
+            if (changed || !Trade.IsActive) _syncRequested = true;
         }
 
         public bool HasPendingDoneStop => _doneStopAt > 0;
@@ -135,8 +135,8 @@ namespace Mod.Gom
                 try { GameScr.gI()?.doUseHP(); } catch { }
             }
 
-            // Tự quét Hành trang + Rương sau khi nhận đủ cmd -36 (arrItemBag) & cmd -35 (arrItemBox, hoặc chờ tối đa 3s sau khi vào world)
-            if (me.charID > 0 && !Char.isLoadingMap)
+            // Tự quét Hành trang + Rương sau khi IPC đã kết nối & nhận đủ cmd -36 (arrItemBag) + cmd -35 (arrItemBox, hoặc chờ tối đa 3s sau khi vào world)
+            if (_bridge.IsConnected && me.charID > 0 && !Char.isLoadingMap)
             {
                 bool boxReady = me.arrItemBox != null || (_inGameSinceMs > 0 && now - _inGameSinceMs >= 3000L);
                 bool needInit = !_initialSyncSent && me.arrItemBag != null && boxReady;
@@ -179,11 +179,13 @@ namespace Mod.Gom
                 }
                 else
                 {
+                    Trade.EnsureGroundedIdle(now);
                     SetState("STANDBY", "Đứng kho chờ gom (CharID #" + me.charID + ")");
                 }
             }
             else
             {
+                Trade.EnsureGroundedIdle(now);
                 GomInventory.CountMatched(me.arrItemBag, Config.TargetItemIds, out int bq, out _);
                 GomInventory.CountMatched(me.arrItemBox, Config.TargetItemIds, out int xq, out _);
                 SetState("QUEUE_WAIT", "Chờ lượt xả đồ (túi:" + bq + " · rương:" + xq + ")");

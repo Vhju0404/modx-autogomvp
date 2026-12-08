@@ -1,6 +1,6 @@
-# MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID (`v1.0.0`)
+# MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID (`v1.0.1`)
 
-![MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID v1.0.0](build/promo_banner.png)
+![MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID v1.0.1](build/promo_banner.png)
 
 Hệ thống tự động gom vật phẩm theo **ID vật phẩm (`itemTemplateId`)** cho Ngọc Rồng Online, dựng sạch 100% Clean-Room trên kiến trúc 3 tầng (**Go `1.20.14` Web QLTK** + **Rust IOCP `nro-swarm.exe`** + **.NET 10 Win32 `NroClient250.exe`**).
 
@@ -18,6 +18,11 @@ Hệ thống tự động gom vật phẩm theo **ID vật phẩm (`itemTemplate
 - **Chọn 2 chế độ ngay khi bấm Chạy:** `[1] Hiện tab (.NET 10 Win32)` hoặc `[2] Ẩn tab (Rust IOCP ~52 KB/acc, 0% GPU)`.
 - **Tương thích Windows rộng (Win 7 / Win Server 2012 R2 → Win 11):** Go QLTK build bằng `go1.20.14` (`OS=6.1 SUB=6.1`) và Rust `nro-swarm.exe` build sạch `ProcessPrng` cho VPS 2012 R2+.
 - **Bảo mật & Đối soát:** mật khẩu mã hóa cục bộ AES-256-GCM (`data\.vault.key`), truyền kín qua `--stdin-launch`, Proxy HTTP/SOCKS5 fail-closed, xuất lịch sử gom ra CSV mở thẳng bằng Excel.
+
+## Nhật ký sửa lỗi `v1.0.1`
+- **Sửa lỗi không rút đồ trong Rương nhà (`cmd -35` / `ME_LOAD_ALL`):** vá đồng bộ C# (`Controller.cs` + `GomInventory.cs`) dùng đúng chỉ số mảng thật thay vì `indexUI` mặc định `0`; Rust (`rx_world.rs`) đánh dấu `bag_synced`/`box_synced` ngay ở gói `ME_LOAD_ALL`; tự áp sát NPC 3 (`Rương đồ`) mở rương + bỏ qua ô kẹt sau 2 lần thử; Go TradeHub tự tính lại `SenderPreAction` khi nhận đồng bộ rương muộn trước khi gán phiên.
+- **Sửa lỗi đổi khu Đảo Kame / Siêu Thị bị treo trên trời (`cy = 5`):** bổ sung `EnsureGrounded` / `ensure_grounded` hạ cánh mượt theo bậc `<= 96px` sau `450ms` ổn định map; chặn C# gọi `TeleportTo` / `SuspendPhysicsFor` đè khi đang rơi tàu (`isTeleport` / `isUsePlane`) và sửa off-by-one `MapGrid::find_floor_y` ở Rust.
+- **Sửa lỗi mãi không GD xong dẫn tới timeout 100s:** gỡ deadlock `ApproachPartner` giữa `snapFloor` và `partner.y` (đồng bộ `ComputeApproachTarget`, Acc Nhận đứng yên cố định mặt đất, Acc Chuyển áp sát tới đúng tọa độ rồi gửi `charMove` + `giaodich(0)`); sửa lỗi báo hỏng khu sớm trước cooldown 10s của TeaMobi; đồng bộ chế độ Hiện/Ẩn khi đánh thức Acc Nhận và giữ gói `initial_sync` ở C# tới khi IPC kết nối.
 
 ## Cách build sạch 1 click
 Chạy `build.bat` tại thư mục gốc để build đủ cả 3 tầng, chạy toàn bộ unit test (`go test -race`, `cargo test`, `NroClient250.exe --selftest`) và kiểm tra PE header tương thích Windows.
