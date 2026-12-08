@@ -309,3 +309,102 @@ fn regression_prep_home_approaches_npc3_opens_chest_and_withdraws_nonzero_slot()
     assert!(withdrew_slot2, "must withdraw true array slot 2 via get_item(0, 2)");
     assert_eq!(eng.sub, TradeSub::NavMeetMap, "must proceed to meet map once withdrawn into bag");
 }
+
+#[test]
+fn regression_delays_zone_switch_after_capsule_until_grounded_and_settled() {
+    let mut eng = TradeEngine::default();
+    eng.assign(TradeAssignment {
+        session_id: "s_cap_zone".into(),
+        role: "giver".into(),
+        partner_char_id: 900010,
+        target_item_ids: vec![457],
+        meet_map_id: MAP_DAO_KAME,
+        meet_zone_id: 7,
+        is_zone_picker: false,
+        ..Default::default()
+    }, 5000);
+    let (grid, types) = make_flat_grid(40, 16, 14); // floor y=336
+    let mut st = SessionState::default();
+    st.char_id = 800010;
+    st.map_id = MAP_DAO_KAME;
+    st.zone_id = 0; // Capsule landed in K0, needs K7
+    st.map_entered_ms = 5000;
+    st.cx = 300;
+    st.cy = 5; // sky spawn right after Capsule
+    st.map_grid = Some(grid);
+    st.tile_types = types;
+
+    let profile = GomProfile::default();
+    let mut nav = Navigator::default();
+    let graph = Arc::new(MapGraph::nro_default());
+    let world = SharedWorld::load(std::path::Path::new("."));
+
+    let mut first_zone_pkt_ms = 0i64;
+    for step in 0..30 {
+        let now = 5100 + step * 200;
+        let mut pkts = Vec::new();
+        let mut out = Vec::new();
+        eng.tick(&mut st, &profile, &mut nav, &graph, &world, now, &mut pkts, &mut out);
+        if pkts.iter().any(|p| p.cmd == 21) {
+            first_zone_pkt_ms = now;
+            assert_eq!(st.cy, 336, "must be grounded before sending request_change_zone");
+            break;
+        }
+    }
+    assert!(
+        first_zone_pkt_ms >= 5000 + 2400,
+        "must wait >= 2400ms after Capsule map entry before switching zone, got {}",
+        first_zone_pkt_ms - 5000
+    );
+}
+
+#[test]
+fn regression_recovers_from_ghost_zone_when_partner_missing_20s() {
+    let mut eng = TradeEngine::default();
+    eng.assign(TradeAssignment {
+        session_id: "s_ghost".into(),
+        role: "giver".into(),
+        partner_char_id: 900011,
+        target_item_ids: vec![457],
+        meet_map_id: MAP_DAO_KAME,
+        meet_zone_id: 7,
+        is_zone_picker: false,
+        ..Default::default()
+    }, 1000);
+    let (grid, types) = make_flat_grid(40, 16, 14);
+    let mut st = SessionState::default();
+    st.char_id = 800011;
+    st.map_id = MAP_DAO_KAME;
+    st.zone_id = 7; // Already in partner's locked K7, but st.others is empty (ghost map lag)
+    st.map_entered_ms = 1000;
+    st.cx = 300;
+    st.cy = 336;
+    st.map_grid = Some(grid);
+    st.tile_types = types;
+
+    let profile = GomProfile::default();
+    let mut nav = Navigator::default();
+    let graph = Arc::new(MapGraph::nro_default());
+    let world = SharedWorld::load(std::path::Path::new("."));
+
+    // Enter FindOrJoinZone -> ApproachPartner
+    let mut pkts = Vec::new();
+    let mut out = Vec::new();
+    eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1500, &mut pkts, &mut out);
+    eng.tick(&mut st, &profile, &mut nav, &graph, &world, 1700, &mut pkts, &mut out);
+    assert_eq!(eng.sub, TradeSub::ApproachPartner);
+
+    // At +15s: still waiting, no false MeetZoneFailed
+    out.clear();
+    eng.tick(&mut st, &profile, &mut nav, &graph, &world, 16_700, &mut pkts, &mut out);
+    assert!(out.is_empty());
+
+    // At +20.5s: triggers MeetZoneFailed to recover from lagged empty zone
+    out.clear();
+    eng.tick(&mut st, &profile, &mut nav, &graph, &world, 22_200, &mut pkts, &mut out);
+    assert!(
+        out.iter().any(|m| matches!(m, OutboundMsg::MeetZoneFailed { meet_zone_id: 7, .. })),
+        "must emit MeetZoneFailed after 20s without seeing partner in partner's locked zone"
+    );
+    assert_eq!(eng.sub, TradeSub::FindOrJoinZone);
+}

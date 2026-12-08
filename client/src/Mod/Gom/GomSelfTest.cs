@@ -71,6 +71,15 @@ namespace Mod.Gom
                 var apGround = GomTradeEngine.ComputeApproachTarget(300, 330, 336, false, 100);
                 check("Gom.ApproachTarget handles sky landing and hover fallback without deadlock",
                     apWait.dstY == 336 && apWait.waitLanding && apHoverDone.dstY == 120 && !apHoverDone.waitLanding && apGround.dstY == 336 && !apGround.waitLanding);
+
+                // 9. Regression: post-capsule zone switch waits until grounded + >=2400ms after map entry & >=1200ms after landing
+                bool blockUngrounded = !GomTradeEngine.IsZoneSwitchSettled(8000, 5000, 0);
+                bool blockTooSoon = !GomTradeEngine.IsZoneSwitchSettled(6500, 5000, 5800);
+                bool blockPostGround = !GomTradeEngine.IsZoneSwitchSettled(7450, 5000, 6500);
+                bool allowSettled = GomTradeEngine.IsZoneSwitchSettled(7800, 5000, 6500);
+                bool allowAlreadyInMap = GomTradeEngine.IsZoneSwitchSettled(20000, 5000, 19900);
+                check("Gom.ZoneSwitchSettle delays post-capsule zone change cleanly",
+                    blockUngrounded && blockTooSoon && blockPostGround && allowSettled && allowAlreadyInMap);
             };
         }
     }

@@ -52,6 +52,7 @@ pub struct TradeEngine {
     chest_slot_tries: u8,
     zone_ask_at: i64,
     zone_sw_at: i64,
+    grounded_at: i64,
     zones_seen_ms: i64,
     pending_pick_zone: i8,
     partner_seen_at: i64,
@@ -94,6 +95,7 @@ impl Default for TradeEngine {
             chest_slot_tries: 0,
             zone_ask_at: 0,
             zone_sw_at: 0,
+            grounded_at: 0,
             zones_seen_ms: 0,
             pending_pick_zone: -1,
             partner_seen_at: 0,
@@ -286,12 +288,17 @@ impl TradeEngine {
             TradeSub::Idle => {}
             TradeSub::PrepHome => self.tick_prep_home(&a, st, profile, nav, graph, world, now_ms, pkts, out),
             TradeSub::NavMeetMap => {
-                if st.map_id == a.meet_map_id {
+                if st.map_id == a.meet_map_id && !st.is_loading_map {
                     nav.cancel();
                     self.arrived_meet_at = now_ms;
+                    self.grounded_at = 0;
                     self.zone_locked_sent = false;
                     self.zone_tries = 0;
+                    self.pending_pick_zone = -1;
                     self.set_sub(TradeSub::FindOrJoinZone, format!("Vào khu hẹn M{}", a.meet_map_id), now_ms);
+                } else if st.map_id == a.meet_map_id {
+                    nav.cancel();
+                    self.status = format!("Đang tải điểm hẹn M{}...", a.meet_map_id);
                 } else {
                     if !nav.is_busy() || nav.target_map != Some(a.meet_map_id) {
                         nav.goto(a.meet_map_id, st.map_id);
@@ -464,6 +471,7 @@ impl TradeEngine {
         self.chest_last_slot = -1;
         self.chest_slot_tries = 0;
         self.zone_sw_at = 0;
+        self.grounded_at = 0;
         self.pending_pick_zone = -1;
         self.partner_seen_at = 0;
         self.sent_arrived = false;

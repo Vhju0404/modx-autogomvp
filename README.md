@@ -1,6 +1,6 @@
-# MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID (`v1.0.1`)
+# MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID (`v1.0.2`)
 
-![MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID v1.0.1](build/promo_banner.png)
+![MOD X · H TEAM — Auto Gom Vật Phẩm Theo ID v1.0.2](build/promo_banner.png)
 
 Hệ thống tự động gom vật phẩm theo **ID vật phẩm (`itemTemplateId`)** cho Ngọc Rồng Online, dựng sạch 100% Clean-Room trên kiến trúc 3 tầng (**Go `1.20.14` Web QLTK** + **Rust IOCP `nro-swarm.exe`** + **.NET 10 Win32 `NroClient250.exe`**).
 
@@ -18,6 +18,10 @@ Hệ thống tự động gom vật phẩm theo **ID vật phẩm (`itemTemplate
 - **Chọn 2 chế độ ngay khi bấm Chạy:** `[1] Hiện tab (.NET 10 Win32)` hoặc `[2] Ẩn tab (Rust IOCP ~52 KB/acc, 0% GPU)`.
 - **Tương thích Windows rộng (Win 7 / Win Server 2012 R2 → Win 11):** Go QLTK build bằng `go1.20.14` (`OS=6.1 SUB=6.1`) và Rust `nro-swarm.exe` build sạch `ProcessPrng` cho VPS 2012 R2+.
 - **Bảo mật & Đối soát:** mật khẩu mã hóa cục bộ AES-256-GCM (`data\.vault.key`), truyền kín qua `--stdin-launch`, Proxy HTTP/SOCKS5 fail-closed, xuất lịch sử gom ra CSV mở thẳng bằng Excel.
+
+## Nhật ký sửa lỗi `v1.0.2`
+- **Chống lag map mất người khi vừa Capsule tới điểm hẹn (`GomTradeEngine.cs` + `trade_nav.rs`):** bắt buộc hạ cánh vững (chờ hết tàu `isTeleport` + xả `charMove`) và trễ ổn định tối thiểu `2.4s` sau khi vừa Capsule vào Đảo Kame / Siêu Thị (`+1.2s` sau khi chạm đất) trước khi gửi `requestChangeZone` (`cmd 21`) / `openUIZone()`; giãn nhịp thử lại đổi khu lên `4.5s` và đưa chọn khu từ `OnZoneListReceived` về tick đã ổn định.
+- **Tự cứu khu lag (ghost zone):** nếu đã vào đúng khu đối tác khóa mà quá `20s` vẫn không hiện nhân vật đối tác trong khu thì tự báo `MeetZoneFailed` để TradeHub chuyển cả 2 acc sang khu sạch mới.
 
 ## Nhật ký sửa lỗi `v1.0.1`
 - **Sửa lỗi không rút đồ trong Rương nhà (`cmd -35` / `ME_LOAD_ALL`):** vá đồng bộ C# (`Controller.cs` + `GomInventory.cs`) dùng đúng chỉ số mảng thật thay vì `indexUI` mặc định `0`; Rust (`rx_world.rs`) đánh dấu `bag_synced`/`box_synced` ngay ở gói `ME_LOAD_ALL`; tự áp sát NPC 3 (`Rương đồ`) mở rương + bỏ qua ô kẹt sau 2 lần thử; Go TradeHub tự tính lại `SenderPreAction` khi nhận đồng bộ rương muộn trước khi gán phiên.

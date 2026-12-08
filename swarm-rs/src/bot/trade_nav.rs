@@ -12,6 +12,34 @@ use crate::world::xmap::Navigator;
 
 use super::{TradeEngine, TradeSub};
 
+/// Trễ tối thiểu sau khi Capsule / chuyển map tới điểm hẹn trước khi gửi `request_change_zone` (chống lag map không hiện người).
+const POST_ARRIVAL_ZONE_DELAY_MS: i64 = 2400;
+/// Trễ tối thiểu sau khi hạ cánh vững trên mặt đất & xả `charMove` trước khi đổi khu.
+const POST_GROUNDED_ZONE_DELAY_MS: i64 = 1200;
+/// Chu kỳ giãn nhịp gửi lại `request_change_zone` / hỏi danh sách khu.
+const ZONE_SWITCH_RETRY_MS: i64 = 4500;
+const ZONE_LIST_ASK_MS: i64 = 4500;
+/// Tự đổi khu mới nếu đã vào đúng khu đối tác khóa mà quá 20s vẫn không thấy đối tác (nghi lag map / ghost zone).
+const GHOST_ZONE_TIMEOUT_MS: i64 = 20_000;
+
+pub(super) fn is_zone_switch_settled(now_ms: i64, map_entered_ms: i64, grounded_at_ms: i64) -> bool {
+    if grounded_at_ms <= 0 {
+        return false;
+    }
+    let since_map = if map_entered_ms > 0 {
+        now_ms - map_entered_ms
+    } else {
+        POST_ARRIVAL_ZONE_DELAY_MS
+    };
+    if since_map < POST_ARRIVAL_ZONE_DELAY_MS {
+        return false;
+    }
+    if map_entered_ms > 0 && since_map < 6000 && now_ms - grounded_at_ms < POST_GROUNDED_ZONE_DELAY_MS {
+        return false;
+    }
+    true
+}
+
 impl TradeEngine {
     /// Hạ cánh mượt xuống mặt đất sau khi đổi khu / dùng Capsule (TeaMobi spawn `cy = 5` trên trời).
     /// Trả `true` khi nhân vật đã đứng vững trên mặt đất (hoặc là map trên không).
@@ -35,6 +63,11 @@ impl TradeEngine {
         let floor_y = grid.find_floor_y(&st.tile_types, st.cx, st.cy.max(24));
         let in_sky = st.cy <= 24 || (floor_y > st.cy && floor_y - st.cy > 24);
         if !in_sky {
+            if st.cx != st.cx_send || st.cy != st.cy_send {
+                pkts.push(tx::char_move(false, st.cx, Some(st.cy)));
+                st.cx_send = st.cx;
+                st.cy_send = st.cy;
+            }
             return true;
         }
         if now_ms - self.last_move_at >= 170 {
@@ -169,19 +202,37 @@ impl TradeEngine {
 
     pub(super) fn tick_zone(&mut self, a: &TradeAssignment, st: &mut SessionState, now_ms: i64, pkts: &mut Vec<Packet>, out: &mut Vec<OutboundMsg>) {
         if st.map_id != a.meet_map_id {
+            self.grounded_at = 0;
             self.set_sub(TradeSub::NavMeetMap, "Quay lại điểm hẹn".into(), now_ms);
             return;
         }
         if st.is_loading_map {
+            self.grounded_at = 0;
             return;
         }
+        // Đã ở đúng khu hẹn rồi -> vào thẳng ApproachPartner (không cần đổi khu)
+        if a.meet_zone_id >= 0 && st.zone_id == a.meet_zone_id {
+            self.partner_seen_at = 0;
+            self.set_sub(TradeSub::ApproachPartner, format!("Đợi #{} ở K{}", a.partner_char_id, st.zone_id), now_ms);
+            return;
+        }
+
+        // Bắt buộc hạ cánh vững & đợi ổn định map sau khi vừa Capsule tới (tránh chuyển khu quá nhanh gây lag map không hiện người)
+        if !self.ensure_grounded(st, now_ms, pkts) {
+            self.grounded_at = 0;
+            self.status = format!("Chờ hạ cánh ổn định M{}...", st.map_id);
+            return;
+        }
+        if self.grounded_at == 0 || (st.map_entered_ms > 0 && self.grounded_at < st.map_entered_ms) {
+            self.grounded_at = now_ms;
+        }
+        if !is_zone_switch_settled(now_ms, st.map_entered_ms, self.grounded_at) {
+            self.status = format!("Ổn định map M{} trước khi đổi khu...", st.map_id);
+            return;
+        }
+
         if a.meet_zone_id >= 0 {
-            if st.zone_id == a.meet_zone_id {
-                self.partner_seen_at = 0;
-                self.set_sub(TradeSub::ApproachPartner, format!("Đợi #{} ở K{}", a.partner_char_id, st.zone_id), now_ms);
-                return;
-            }
-            if self.zone_tries >= 5 && now_ms - self.zone_sw_at >= 3500 {
+            if self.zone_tries >= 5 && now_ms - self.zone_sw_at >= ZONE_SWITCH_RETRY_MS {
                 out.push(OutboundMsg::MeetZoneFailed {
                     session_id: a.session_id.clone(),
                     meet_map_id: a.meet_map_id,
@@ -193,7 +244,7 @@ impl TradeEngine {
                 self.pending_pick_zone = -1;
                 return;
             }
-            if now_ms - self.zone_sw_at >= 3500 {
+            if now_ms - self.zone_sw_at >= ZONE_SWITCH_RETRY_MS {
                 self.zone_sw_at = now_ms;
                 self.zone_tries += 1;
                 pkts.push(tx::request_change_zone(a.meet_zone_id));
@@ -202,7 +253,6 @@ impl TradeEngine {
             return;
         }
         if !a.is_zone_picker && now_ms - self.arrived_meet_at < 4500 {
-            let _ = self.ensure_grounded(st, now_ms, pkts);
             self.status = "Chờ Acc Nhận chốt khu...".into();
             return;
         }
@@ -224,16 +274,18 @@ impl TradeEngine {
                 .map(|z| z.zone_id);
             if let Some(bz) = best {
                 if bz != st.zone_id {
-                    self.pending_pick_zone = bz;
-                    self.zone_sw_at = now_ms;
-                    pkts.push(tx::request_change_zone(bz));
+                    if now_ms - self.zone_sw_at >= ZONE_SWITCH_RETRY_MS {
+                        self.pending_pick_zone = bz;
+                        self.zone_sw_at = now_ms;
+                        pkts.push(tx::request_change_zone(bz));
+                    }
                     return;
                 }
                 self.lock_meet_zone(st, now_ms, out);
                 return;
             }
         }
-        if now_ms - self.zone_ask_at >= 4000 {
+        if now_ms - self.zone_ask_at >= ZONE_LIST_ASK_MS {
             self.zone_ask_at = now_ms;
             pkts.push(tx::open_ui_zone());
         }
@@ -303,6 +355,24 @@ impl TradeEngine {
         // Acc Chuyển — KHÓA CỨNG CHARID: chỉ tìm đúng c.char_id == a.partner_char_id (không tìm theo tên!)
         let partner = st.others.iter().find(|c| c.char_id == a.partner_char_id).cloned();
         let Some(p) = partner else {
+            // Tự cứu nếu vào đúng khu đối tác đã khóa mà 20s vẫn không thấy đối tác (lag map không hiện người)
+            if !a.is_zone_picker
+                && a.meet_zone_id >= 0
+                && self.partner_seen_at == 0
+                && now_ms - self.sub_entered_at >= GHOST_ZONE_TIMEOUT_MS
+            {
+                out.push(OutboundMsg::MeetZoneFailed {
+                    session_id: a.session_id.clone(),
+                    meet_map_id: a.meet_map_id,
+                    meet_zone_id: a.meet_zone_id,
+                    reason: format!("Khu K{} lag không thấy #{} — đổi khu khác", st.zone_id, a.partner_char_id),
+                });
+                if let Some(act) = self.active.as_mut() { act.meet_zone_id = -1; }
+                self.zone_tries = 0;
+                self.pending_pick_zone = -1;
+                self.set_sub(TradeSub::FindOrJoinZone, "Lag khu -> đổi khu khác".into(), now_ms);
+                return;
+            }
             self.partner_seen_at = 0;
             self.status = format!("Đợi #{} ({}) K{}", a.partner_char_id, a.partner_char_name, st.zone_id);
             return;
